@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Damn Vulnerable DeFi 通关笔记（前 8 关）
-date: 2026-12-02 13:40:00
+date: 2026-12-02 01:00:00
 description: 智能合约安全靶场 Damn Vulnerable DeFi v4.1.0 前 8 关的漏洞原理、攻击步骤、关键代码与防御方法
 tags: web3-security smart-contract solidity defi
 categories: security
