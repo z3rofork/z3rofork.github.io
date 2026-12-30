@@ -3,7 +3,7 @@ layout: page
 title: project 3 with very long name
 description: a project that redirects to another website
 img: assets/img/7.jpg
-redirect: https://unsplash.com
+redirect: "https://images.unsplash.com/photo-1472289065668-ce650ac443d2?ixlib=rb-1.2.1&ixid=eyJhcHBfaWQiOjEwMDg3MX0"
 importance: 3
 category: work
 ---
