@@ -35,6 +35,62 @@ table {
   }
 }
 
+/* Article tables: readable columns, breathing room, scroll on small screens */
+.post-content {
+  table {
+    width: 100%;
+    max-width: 100%;
+    margin: 1.25rem 0 1.75rem;
+    border-collapse: collapse;
+    border: 1px solid var(--global-divider-color);
+    font-size: 0.95rem;
+    line-height: 1.65;
+
+    th,
+    td {
+      padding: 0.65rem 0.9rem;
+      border: 1px solid var(--global-divider-color);
+      vertical-align: top;
+      text-align: left;
+      overflow-wrap: break-word;
+    }
+
+    thead th {
+      background-color: var(--global-code-bg-color);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    tbody tr:nth-child(even) {
+      background-color: var(--global-code-bg-color);
+    }
+
+    /* Keep short labels (dates, versions, names) from being squeezed/wrapped */
+    th:first-child,
+    td:first-child {
+      min-width: 9rem;
+      font-weight: 600;
+    }
+
+    td:not(:first-child) {
+      min-width: 12rem;
+    }
+  }
+
+  @media (max-width: 768px) {
+    table {
+      display: block;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+
+      th:first-child,
+      td:first-child {
+        min-width: 8rem;
+      }
+    }
+  }
+}
+
 a,
 table.table a {
   color: var(--global-theme-color);
