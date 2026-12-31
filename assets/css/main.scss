@@ -3,6 +3,8 @@
 ---
 @charset "utf-8";
 
+// Article table styles live in _sass/_base.scss (.post-content table).
+
 // Dimensions
 $max-content-width: {{ site.max_width }};
 
