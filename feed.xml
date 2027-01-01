@@ -1,4 +1,38 @@
-<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xml:lang="cn"><generator uri="https://jekyllrb.com/" version="4.3.4">Jekyll</generator><link href="https://z3rofork.github.io/feed.xml" rel="self" type="application/atom+xml"/><link href="https://z3rofork.github.io/" rel="alternate" type="text/html" hreflang="cn"/><updated>2026-12-31T05:22:52+00:00</updated><id>https://z3rofork.github.io/feed.xml</id><title type="html">(🐱)</title><subtitle>blog 用于记录一些学习笔记 </subtitle><entry><title type="html">CVE-2026-160619 原理：打印服务器把不可信文件反序列化成代码执行</title><link href="https://z3rofork.github.io/blog/2026/cve-2026-160619-papercut-deserialization/" rel="alternate" type="text/html" title="CVE-2026-160619 原理：打印服务器把不可信文件反序列化成代码执行"/><published>2026-12-31T02:52:00+00:00</published><updated>2026-12-31T02:52:00+00:00</updated><id>https://z3rofork.github.io/blog/2026/cve-2026-160619-papercut-deserialization</id><content type="html" xml:base="https://z3rofork.github.io/blog/2026/cve-2026-160619-papercut-deserialization/"><![CDATA[<h2 id="0-前言与影响版本">0. 前言与影响版本</h2> <p>CVE-2026-160619（厂商 CVSS 4.0 评分 9.2，CWE-502 不可信数据反序列化）是 PaperCut MF 设备集成里的一条 Java 反序列化代码执行路径：未认证攻击者只要有网络可达性、并能把构造文件写进某个敏感位置，集成组件在处理该文件时就会反序列化其中的对象图，借 classpath 里已有的类方法链（gadget chain）以 Application Server 的权限执行任意代码。PaperCut 在 2026 年 12 月 29 日的安全公告中确认，针对互联网可达服务器的定向攻击已经发生，攻击最多串联 4 个漏洞；CISA 于 12 月 30 日把这条及同批另外三条 PaperCut 漏洞列入已知被利用漏洞目录（KEV）。</p> <p>这不是「刚公开、还没人用」的洞，而是「先有定向攻击、厂商预告并紧急发版、随后被官方确认利用」的链条。已经在 12 月 10 日公告时升过级的部署也不安全：26.0.7 与 25.0.14 仍在受影响范围内，必须再升一次。</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>12 月 24 日</strong></td> <td><strong>事件</strong>：PaperCut 发布预告，称收到安全情报，复杂的、多步骤攻击正在被开发并用于针对互联网可达的 PaperCut NG/MF 服务器<br/><strong>说明</strong>：建议先撤下公网暴露、检查失陷迹象、预留升级窗口</td> </tr> <tr> <td><strong>12 月 28 日前后</strong></td> <td><strong>事件</strong>：修复版 26.0.8 与 25.0.15 发布（26.0.8 的发布记录标注 12 月 28 日）<br/><strong>说明</strong>：两个分支分别对应 26.x 与 25.x</td> </tr> <tr> <td><strong>12 月 29 日</strong></td> <td><strong>事件</strong>：正式安全公告公开 7 条漏洞，其中两条为 CVSS 4.0 9.2 的 Critical：本文的 CVE-2026-160619（反序列化 RCE），以及 CVE-2026-160620（Unicode 规范化不当导致的提权）<br/><strong>说明</strong>：厂商称问题来自对少量公网服务器攻击的分析，并有外部安全团队协助；攻击串联最多 4 个漏洞与多个步骤</td> </tr> <tr> <td><strong>12 月 30 日</strong></td> <td><strong>事件</strong>：CISA 将 CVE-2026-94182、CVE-2026-160616、CVE-2026-160618、CVE-2026-160619 四条 PaperCut 漏洞加入 KEV<br/><strong>说明</strong>：确认已有在野利用证据；厂商同日称发布前有少量针对公网服务器的攻击，尚未确认发布后的新一轮攻击，但不把这当作结束</td> </tr> </tbody> </table> <p>影响与修复版本如下，PaperCut Hive、Pocket、Mobility Print、Print Deploy 不受本批公告影响：</p> <table> <thead> <tr> <th>项目</th> <th>受影响范围</th> <th>修复动作</th> </tr> </thead> <tbody> <tr> <td><strong>PaperCut NG / MF 26.x</strong></td> <td>至 26.0.7（Windows、Linux、macOS）</td> <td>升 26.0.8</td> </tr> <tr> <td><strong>PaperCut NG / MF 25.x</strong></td> <td>至 25.0.14</td> <td>升 25.0.15，或直接升 26.0.8</td> </tr> <tr> <td><strong>PaperCut NG / MF 24.x 及更早</strong></td> <td>全部</td> <td>无分支修复，直接升 26.0.8</td> </tr> <tr> <td><strong>Hive / Pocket / Mobility Print / Print Deploy</strong></td> <td>不受本批公告影响</td> <td>无需因本批公告升级</td> </tr> </tbody> </table> <h2 id="1-环境与触发条件">1. 环境与触发条件</h2> <p>先把「环境」拆成组件看：这条链的危险点不在某个单独页面，而在几个组件的信任边界拼在一起时出现了缺口。Application Server 集中了用户目录、打印配额、扫描目的地与设备集成，通常以高权限服务账号运行；设备集成组件会读取文件并解析；扫描到文件夹等功能决定文件能落到哪里；外部 API 与 Release Station 等接口决定谁能改配置、谁能拿到身份。</p> <table> <thead> <tr> <th>项目</th> <th>在链条中的角色</th> <th>信任假设（被打破的那一条）</th> </tr> </thead> <tbody> <tr> <td><strong>Application Server</strong></td> <td>高权限服务，代码执行的落点</td> <td>公网可达时仍能守住认证与配置边界</td> </tr> <tr> <td><strong>设备集成组件</strong></td> <td>读取敏感位置的文件并反序列化</td> <td>被读到的文件内容是可信的</td> </tr> <tr> <td><strong>扫描目的地 / 文件写入路径</strong></td> <td>决定构造文件能否落入集成组件会读的位置</td> <td>目标目录校验足以挡住任意路径写入</td> </tr> <tr> <td><strong>外部 API / 集成设置</strong></td> <td>决定低权限用户能否改配置、移除安全控制</td> <td>权限检查粒度足以区分普通与受限配置</td> </tr> <tr> <td><strong>账号 / Release Station 令牌</strong></td> <td>决定攻击者以什么身份进入链条</td> <td>用户名规范化与令牌随机性足以防冒名与预测</td> </tr> </tbody> </table> <p>触发条件是一个「与」关系，缺一环链条就断；但同批漏洞恰好把每一环的前置条件互相供给，这正是它危险的地方：</p> <pre><code class="language-mermaid">flowchart LR
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xml:lang="cn"><generator uri="https://jekyllrb.com/" version="4.3.4">Jekyll</generator><link href="https://z3rofork.github.io/feed.xml" rel="self" type="application/atom+xml"/><link href="https://z3rofork.github.io/" rel="alternate" type="text/html" hreflang="cn"/><updated>2027-01-01T03:00:59+00:00</updated><id>https://z3rofork.github.io/feed.xml</id><title type="html">(🐱)</title><subtitle>blog 用于记录一些学习笔记 </subtitle><entry><title type="html">CVE-2026-160777 原理：一个 Slack 导入标志，如何把匿名请求变成管理员</title><link href="https://z3rofork.github.io/blog/2027/cve-2026-160777-halopsa-auth-bypass/" rel="alternate" type="text/html" title="CVE-2026-160777 原理：一个 Slack 导入标志，如何把匿名请求变成管理员"/><published>2027-01-01T02:52:00+00:00</published><updated>2027-01-01T02:52:00+00:00</updated><id>https://z3rofork.github.io/blog/2027/cve-2026-160777-halopsa-auth-bypass</id><content type="html" xml:base="https://z3rofork.github.io/blog/2027/cve-2026-160777-halopsa-auth-bypass/"><![CDATA[<h2 id="0-前言与影响版本">0. 前言与影响版本</h2> <p>CVE-2026-160777（CVSS 3.1 评分 9.8、CVSS 4.0 评分 9.3，CWE-288 备用路径认证绕过）是 HaloPSA 工单接口上的一条未认证接管路径：<code class="language-plaintext highlighter-rouge">POST /api/Tickets</code> 本应限制匿名调用者能做什么，但只要请求自称是 Slack 导入，服务端就把它当作可信导入处理；请求里嵌套的附加动作随之越过匿名边界，其中资产自定义字段的 <code class="language-plaintext highlighter-rouge">sqllookup</code> 值会以 HaloPSA 数据库账号的身份执行调用方给出的 SQL。拿到数据库写权限后，创建管理员 API 应用、重置管理员密码、删除工单都只是同一权限的几种用法。公开利用链名为 Halo2Shell，后半段还能借邮件存储与模板预览在 Windows 服务器上执行命令并升到 SYSTEM。</p> <p>这条洞的时间线很紧凑，也很说明问题：利用代码先公开，厂商当晚下线全部托管实例，次日上午就有人拿它打未打补丁的自托管服务器，三天后 CISA 把它列入已知被利用漏洞目录（KEV）。它不是「刚披露、还没人用」的洞，而是「公开即被用」的洞。</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>12 月 27 日</strong></td> <td><strong>事件</strong>：研究者 Sean Bales 公开 Halo2Shell 利用链与可运行的验证代码（约 20:35 UTC），在 HaloPSA 2.250.112 上演示到 SYSTEM<br/><strong>说明</strong>：厂商 21:39 UTC 确认 <code class="language-plaintext highlighter-rouge">/api/tickets</code> 零日漏洞并上 WAF 规则，22:37 UTC 将全部托管实例下线</td> </tr> <tr> <td><strong>12 月 28 日</strong></td> <td><strong>事件</strong>：00:03 UTC 厂商称已找到并验证修复；06:25 UTC 托管实例全部打补丁并恢复，自托管修复文件同步放出<br/><strong>说明</strong>：Huntress 08:47 UTC 起在遥测中看到真实利用（1 家组织、3 个地址共 223 个请求，后被遏制）；厂商 15:58 UTC 确认部分未打补丁的自托管实例已被利用，18:50 UTC 发布失陷自查指南</td> </tr> <tr> <td><strong>12 月 28 日晚</strong></td> <td><strong>事件</strong>：VulnCheck 作为 CNA 发布 CVE-2026-160777（工单接口）与 CVE-2026-160778（知识库投票接口）两条记录<br/><strong>说明</strong>：两条同批修复，见第 7 节分工</td> </tr> <tr> <td><strong>12 月 31 日</strong></td> <td><strong>事件</strong>：CISA 将 CVE-2026-160777 加入 KEV，为当天唯一新增，联邦机构修复期限 2027 年 1 月 3 日，要求取证分诊，勒索软件使用情况未知<br/><strong>说明</strong>：CVE-2026-160778 未列入 KEV</td> </tr> </tbody> </table> <p>影响与修复版本如下，厂商口径是「每一个更早的稳定版或测试版都受影响」，不要按版本号大小猜未发布分支是否安全：</p> <table> <thead> <tr> <th>项目</th> <th>受影响范围</th> <th>修复动作</th> </tr> </thead> <tbody> <tr> <td><strong>自托管 HaloPSA 稳定版</strong></td> <td>2.250.115 之前全部版本</td> <td>升 2.250.115 或更高（在「? &gt; About」核版本）</td> </tr> <tr> <td><strong>自托管 HaloPSA 测试版</strong></td> <td>2.251.0 起、2.264.9 之前</td> <td>升 2.264.9 或更高</td> </tr> <tr> <td><strong>厂商托管实例</strong></td> <td>厂商已于 12 月 28 日统一打补丁并恢复</td> <td>匿名与未认证功能仍被厂商保持关闭，跟随厂商状态页</td> </tr> <tr> <td><strong>试用实例</strong></td> <td>厂商 12 月 29 日起预防性下线，至少到 1 月 5 日</td> <td>无需自行动手，恢复前以厂商通知为准</td> </tr> </tbody> </table> <h2 id="1-环境与触发条件">1. 环境与触发条件</h2> <p>HaloPSA 是托管服务提供商（MSP）与内部 IT 团队用的工单与专业服务自动化平台：服务台、计费、客户沟通都在里面，它不直接向终端推脚本，但与 IT 团队运行的几乎所有系统集成，并保存这些集成所需的密码、API 密钥与机密。这决定了它的爆炸半径——一台 HaloPSA 失陷，暴露的不只是工单数据，还有它能触达的每个客户环境。</p> <p>把环境拆成组件看，这条链的每一环都对应一个被打破的信任假设：</p> <table> <thead> <tr> <th>项目</th> <th>在链条中的角色</th> <th>信任假设（被打破的那一条）</th> </tr> </thead> <tbody> <tr> <td><strong>工单接口 <code class="language-plaintext highlighter-rouge">/api/Tickets</code></strong></td> <td>匿名可达的入口，正常限制匿名者能做的事</td> <td>自称「导入」的请求来自可信的内部导入流程</td> </tr> <tr> <td><strong>嵌套附加动作 <code class="language-plaintext highlighter-rouge">extra_actions</code></strong></td> <td>一次请求里附带资产等子记录的创建/更新</td> <td>能提交工单的人，就有权提交工单里嵌套的一切动作</td> </tr> <tr> <td><strong>自定义字段 <code class="language-plaintext highlighter-rouge">sqllookup</code></strong></td> <td>本应由管理员预先定义、用 SQL 查数据的字段</td> <td><code class="language-plaintext highlighter-rouge">sqllookup</code> 的内容永远是管理员写的，不会由调用方给</td> </tr> <tr> <td><strong>数据库账号</strong></td> <td>应用连接 SQL Server 用的登录</td> <td>应用层会挡住一切不该执行的 SQL，账号权限大小无所谓</td> </tr> <tr> <td><strong>管理员 API 应用</strong></td> <td>长期有效的管理员级 API 凭据</td> <td>只有管理员经界面/接口才能创建，数据库直写不算一条路</td> </tr> <tr> <td><strong>邮件存储与模板预览</strong></td> <td>存已发邮件附件、预览邮件模板（内置渲染器）</td> <td>能写附件的人可信；预览渲染的只是无害 HTML</td> </tr> <tr> <td><strong>IIS 应用池</strong></td> <td>Web 服务进程，持有 <code class="language-plaintext highlighter-rouge">SeImpersonatePrivilege</code></td> <td>渲染器子进程不会被带偏到命令执行</td> </tr> </tbody> </table> <p>触发条件是一个「与」关系，但门槛低得惊人：第一阶段只需要网络可达加未修复版本，不需要账号、不需要用户交互；第二阶段（到 SYSTEM）再叠加邮件存储可写、模板预览可达、应用池特权等条件。注意第一阶段单独就已经是管理员接管，第二阶段只是把「应用管理员」兑换成「主机 SYSTEM」。</p> <pre><code class="language-mermaid">flowchart LR
+    A["网络可达"] --&gt; E["第一阶段成立"]
+    B["未修复版本"] --&gt; E
+    C["匿名请求自称 Slack 导入"] --&gt; E
+    D["嵌套动作带 sqllookup"] --&gt; E
+    E --&gt; F["以数据库账号执行 SQL"]
+    F --&gt; G["管理员 API 应用"]
+    G --&gt; H["写文件 + 模板预览渲染"]
+    H --&gt; I["SYSTEM"]
+</code></pre> <p>图注：上图只画触发条件之间的逻辑关系。评分表上没有「需要特权」这一项，不是因为它不重要，而是因为这条链的第一步就把特权问题整个绕开了。</p> <h2 id="2-最小化原理验证伪代码示意">2. 最小化原理验证（伪代码示意）</h2> <p>这一节验证一个原理命题：<strong>当「是否可信」由请求自己携带的标志决定时，认证检查形同虚设。</strong> 用自写的玩具逻辑即可观察，不需要碰真实系统：</p> <div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>// 伪代码示意：说明信任判定错在哪
+handleTicketRequest(req):
+    if req.isImport and req.importType == "slack":
+        trusted = true            // ① 信任来自请求自带的标志
+    else:
+        trusted = isAuthenticated(req)
+
+    if not trusted:
+        restrictAnonymousActions(req)
+
+    processNestedActions(req)     // ② 嵌套动作按 trusted 的权限处理
+        for action in req.extraActions:
+            if action has customField.sqllookup:
+                runSql(action.sqllookup)   // ③ 以数据库账号执行
+</code></pre></div></div> <table> <thead> <tr> <th>项目</th> <th>预期现象</th> <th>它证明什么</th> </tr> </thead> <tbody> <tr> <td><strong>匿名请求不带导入标志</strong></td> <td>被限制在匿名权限内</td> <td>认证检查本身存在，问题不在「没写检查」</td> </tr> <tr> <td><strong>匿名请求带上导入标志</strong></td> <td>与可信导入同等对待</td> <td>标志是调用方自报的，等于让访客自己填「我是内部人」</td> </tr> <tr> <td><strong>嵌套动作里的字段定义</strong></td> <td>被当作管理员预定义内容执行</td> <td>信任一旦放行入口，请求内部的每一层都继承了信任</td> </tr> <tr> <td><strong>把标志换成签名/密钥校验</strong></td> <td>匿名请求无法伪造</td> <td>修复方向：信任必须来自服务端能验证的凭据，而非自报</td> </tr> </tbody> </table> <p>把这个时序搬回本案：危险不在某个字段校验写漏了，而在信任判定的输入错了——判定依据是请求内容本身。后面所有环节（嵌套动作、SQL 执行、建管理员密钥）都是在「已可信」的前提下正常工作的业务逻辑，单点补任何一环都补不回入口的信任错误。</p> <h2 id="3-逐段原理分析">3. 逐段原理分析</h2> <h3 id="31-备用路径正门有锁侧门只认口号">3.1 备用路径：正门有锁，侧门只认口号</h3> <p>CWE-288 的定义是「通过备用路径或通道绕过认证」：系统有一条正常认证路径，也有一条为特殊场景准备的旁路（导入、同步、初始化向导、回调），旁路的进入条件却弱于正门。本案的旁路是 Slack 导入：为方便把 Slack 里的对话导入成工单，接口允许这类请求跳过匿名限制。问题在于，区分「Slack 导入」与「普通匿名请求」的依据是请求自带的 <code class="language-plaintext highlighter-rouge">_isimport</code> 与 <code class="language-plaintext highlighter-rouge">_importtype</code> 标志——没有签名、没有共享密钥、没有来源校验。任何能发 HTTP 请求的人都能自称导入，于是侧门的口号人人会喊，锁等于不存在。</p> <h3 id="32-信任继承嵌套动作把入口信任放大成数据层权限">3.2 信任继承：嵌套动作把入口信任放大成数据层权限</h3> <p>入口放行只是第一步，真正的放大发生在请求内部。工单请求可以嵌套附加动作，例如顺带创建资产记录；资产可以带调用方定义的自定义字段；自定义字段里有个 <code class="language-plaintext highlighter-rouge">sqllookup</code> 属性，本意是管理员预先写好一段 SQL、字段值由查询结果填充。当这套结构出现在「可信导入」请求里时，服务端没有再问一句「这个字段定义是谁写的」，直接以应用的数据库账号执行了其中的 SQL。于是信任链是这样继承的：入口信任请求 → 请求信任嵌套动作 → 动作信任字段定义 → 字段定义直接变成数据库命令。每一层都假设上一层已经把关，结果没有任何一层真正把关。</p> <h3 id="33-数据库写权限为什么等于管理员凭据也是数据">3.3 数据库写权限为什么等于管理员：凭据也是数据</h3> <p>拿到以数据库账号执行的 SQL 后，攻击者不需要再找应用层漏洞，因为管理员凭据本身就存在数据库里：插入一条管理员 API 应用记录，就等于凭空签发一把长期有效的管理员密钥；改管理员密码哈希，就等于重置管理员登录；删工单只是顺手。应用层的所有审计与审批（谁创建了这个 API 应用、经谁批准）都被绕开，因为写入发生在应用之下。这也解释了厂商自查为什么强调两件事：数据库账号不应持有 <code class="language-plaintext highlighter-rouge">sysadmin</code> 角色、<code class="language-plaintext highlighter-rouge">xp_cmdshell</code> 必须关闭——账号权限越大，SQL 执行能兑换的东西越多，从应用数据一路兑换到操作系统命令。</p> <h3 id="34-第二阶段邮件存储--模板预览把管理员兑换成-system">3.4 第二阶段：邮件存储 + 模板预览，把管理员兑换成 SYSTEM</h3> <p>厂商把利用链概括为两阶段。第一阶段到管理员 API 密钥为止；第二阶段用这把密钥经已存邮件功能把文件写进服务器（附件落在 <code class="language-plaintext highlighter-rouge">Attachments\SentItems\&lt;编号&gt;\</code> 一类目录），再通过邮件模板预览触发渲染。预览由内置的 <code class="language-plaintext highlighter-rouge">wkhtmltoimage.exe</code>（老旧 WebKit 内核）完成，公开链利用渲染器漏洞让它启动 <code class="language-plaintext highlighter-rouge">cmd.exe</code> 与暂存的 PowerShell 脚本，最后借 IIS 应用池的 <code class="language-plaintext highlighter-rouge">SeImpersonatePrivilege</code> 升到 SYSTEM，并删除自己暂存的文件。这一段的原理要点有三个：一是「能写附件目录」与「附件能被 Web 读回/被渲染器加载」拼在一起，就是文件写入到代码执行的桥；二是内置渲染器长期不更新，等于在服务器上常驻一个已知漏洞面；三是清理动作会删掉暂存文件，所以事后看不到文件不等于没被打过，日志才是更可靠的证据。</p> <h3 id="35-为什么-msp-平台总是高价值目标">3.5 为什么 MSP 平台总是高价值目标</h3> <p>HaloPSA 这类平台的危险不在单个漏洞，而在位置：它存着 Microsoft 365、RMM、文档工具等集成的凭据，部分 RMM 集成还能在客户设备上触发脚本。攻击者拿到管理员密钥后，可以读工单里的客户网络细节与偶尔出现的密码、用服务商的真实工单系统发钓鱼邮件、甚至经集成触达客户环境。Huntress 的观察也印证了利用速度：利用代码 12 月 27 日晚公开，次日上午真实攻击已经出现，打的正是还没来得及升级的自托管实例。托管实例由厂商统一打补丁，自托管的升级速度就是防线本身。</p> <p>逐段对照如下，每一段的「为什么危险」都对应一个防御断点：</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>入口环节</strong></td> <td><strong>发生了什么</strong>：匿名请求自称 Slack 导入，被当作可信导入<br/><strong>为什么危险</strong>：信任判定依据是请求自报标志<br/><strong>对应断点</strong>：升级修复、关闭匿名功能、WAF 拦截</td> </tr> <tr> <td><strong>嵌套环节</strong></td> <td><strong>发生了什么</strong>：附加动作与自定义字段定义随请求一并被信任<br/><strong>为什么危险</strong>：入口信任被逐层继承放大<br/><strong>对应断点</strong>：升级修复、匿名请求禁止携带动作与字段定义</td> </tr> <tr> <td><strong>数据环节</strong></td> <td><strong>发生了什么</strong>：<code class="language-plaintext highlighter-rouge">sqllookup</code> 以数据库账号执行调用方 SQL<br/><strong>为什么危险</strong>：管理员凭据也是数据库里的数据，可直接签发<br/><strong>对应断点</strong>：数据库账号最小权限、关闭 <code class="language-plaintext highlighter-rouge">xp_cmdshell</code></td> </tr> <tr> <td><strong>凭据环节</strong></td> <td><strong>发生了什么</strong>：管理员 API 应用被创建、管理员密码可被重置<br/><strong>为什么危险</strong>：长期有效，补丁不会自动撤销<br/><strong>对应断点</strong>：升级后逐条审查 API 应用与密码变更</td> </tr> <tr> <td><strong>执行环节</strong></td> <td><strong>发生了什么</strong>：邮件存储写文件、模板预览渲染、升到 SYSTEM 后清理暂存<br/><strong>为什么危险</strong>：应用管理员被兑换成主机最高权限<br/><strong>对应断点</strong>：附件目录不可执行/不可 Web 读回、渲染器隔离与更新</td> </tr> </tbody> </table> <h2 id="4-关键代码与配置示意">4. 关键代码与配置示意</h2> <p>下面是通用示意，说明「危险写法」与「安全写法」的差别，核心是信任来源：</p> <div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>// 危险模式（示意）：信任来自请求自报
+if (req.flags.isImport &amp;&amp; req.flags.importType == "slack") {
+    treatAsTrustedImport(req);        // 任何人都能自报
+}
+</code></pre></div></div> <div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>// 安全模式（示意）：信任来自服务端可验证的凭据
+if (verifySignature(req, importSecret)      // 共享密钥签名
+    &amp;&amp; sourceAllowed(req)) {                // 来源地址白名单
+    treatAsTrustedImport(req);
+} else {
+    treatAsAnonymous(req);                  // 匿名者禁止携带
+}                                           // extra_actions 与字段定义
+</code></pre></div></div> <p>配置侧同理，凡是「匿名可达 + 能触发内部动作」的功能，默认都应关闭或收紧：</p> <table> <thead> <tr> <th>项目</th> <th>不安全状态</th> <th>应有状态</th> </tr> </thead> <tbody> <tr> <td><strong>自助门户匿名访问</strong></td> <td>无需登录即可进门户、建工单</td> <td>要求登录后访问门户（厂商临时建议）</td> </tr> <tr> <td><strong>知识库匿名访问</strong></td> <td>无需登录即可读文章并投票反馈</td> <td>要求登录后访问知识库（厂商临时建议）</td> </tr> <tr> <td><strong>审批/报价匿名确认</strong></td> <td>无需登录即可批准或拒绝</td> <td>要求登录后审批（厂商临时建议）</td> </tr> <tr> <td><strong>数据库账号角色</strong></td> <td>持有 <code class="language-plaintext highlighter-rouge">sysadmin</code></td> <td>最小权限，仅应用所需库表</td> </tr> <tr> <td><strong><code class="language-plaintext highlighter-rouge">xp_cmdshell</code></strong></td> <td>开启</td> <td>关闭</td> </tr> <tr> <td><strong>WAF 临时规则</strong></td> <td>无</td> <td>拦截带导入标志/附加动作/SQL 查询的工单与投票 POST，及过大无法检查的请求体</td> </tr> </tbody> </table> <h2 id="5-调试日志与自查证据">5. 调试、日志与自查证据</h2> <p>先查版本，再查失陷迹象。厂商的顺序很明确：升级前先复制 IIS 日志与 <code class="language-plaintext highlighter-rouge">SentItems</code> 文件夹、备份数据库（升级可能覆盖证据），然后升级，再跑自查；已经升到修复版也要查，因为升级关的是门，清除不了已经签发的 API 密钥、被改的密码或留下的账号。未打补丁、或 12 月 28 日 08:00 UTC 之后曾以未修复状态暴露在公网的自托管实例，厂商建议先下线再处理。</p> <p>厂商给出的最强日志信号是「三个请求同源连发」：同一客户端地址在几分钟内依次发出下表三类请求、客户端不是浏览器、响应为 200/201。单看任何一类都可能是正常业务（门户建工单、集成发邮件、管理员预览模板），组合起来才是利用链的形状：</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong><code class="language-plaintext highlighter-rouge">POST /api/Tickets</code>（连发多次）</strong></td> <td><strong>作用</strong>：第一阶段，拿到管理员 API 密钥<br/><strong>说明</strong>：匿名、同一地址短时间内连发</td> </tr> <tr> <td><strong><code class="language-plaintext highlighter-rouge">POST /api/EmailStore</code>（两次以上）</strong></td> <td><strong>作用</strong>：第二阶段，把文件写进服务器<br/><strong>说明</strong>：正常集成也会发邮件，看上下文</td> </tr> <tr> <td><strong><code class="language-plaintext highlighter-rouge">POST /api/EmailTemplate/preview</code></strong></td> <td><strong>作用</strong>：触发渲染，运行暂存文件<br/><strong>说明</strong>：非浏览器客户端发此请求需重点看</td> </tr> <tr> <td><strong>路径含 <code class="language-plaintext highlighter-rouge">/Attachments/SentItems/</code></strong></td> <td><strong>作用</strong>：工具读回自己文件的输出<br/><strong>说明</strong>：厂商称这是日志里最强信号，正常使用不会请求该路径，响应 200 说明文件确实在服务器上</td> </tr> <tr> <td><strong>User-Agent 含 <code class="language-plaintext highlighter-rouge">Halo2Shell</code></strong></td> <td><strong>作用</strong>：公开工具的默认标识（<code class="language-plaintext highlighter-rouge">Halo2Shell/1.0</code>、<code class="language-plaintext highlighter-rouge">Halo2Shell-probe/1.0</code>）<br/><strong>说明</strong>：强尝试信号，但可被改掉，没有不等于没打</td> </tr> </tbody> </table> <p>数据库与主机侧的自查要点（厂商清单摘要，查询只读、细节以厂商自查页为准）：</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>API 应用</strong></td> <td><strong>具体迹象</strong>：不认识的 API 应用，默认描述为「HALOPSA operator temporary API key」<br/><strong>说明</strong>：逐条审查全部应用，不要只搜默认名；留意创建者与最后使用时间，发送给厂商时不要带密钥哈希列</td> </tr> <tr> <td><strong>默认命名残留</strong></td> <td><strong>具体迹象</strong>：资产编号以 <code class="language-plaintext highlighter-rouge">HALOPSA-OP-</code> 开头、自定义字段名含 <code class="language-plaintext highlighter-rouge">HALOPSA_OP_SQL</code>、邮件/模板/工作流名以 <code class="language-plaintext highlighter-rouge">RAVEN-WKHTML-</code> 开头<br/><strong>说明</strong>：任一命中都说明工具跑过；名字可改，干净结果不排除失陷</td> </tr> <tr> <td><strong>SQL 自定义字段</strong></td> <td><strong>具体迹象</strong>：带 <code class="language-plaintext highlighter-rouge">sqllookup</code> 内容的自定义字段<br/><strong>说明</strong>：逐条确认每个都是自己定义的</td> </tr> <tr> <td><strong>密码与配置变更</strong></td> <td><strong>具体迹象</strong>：2026 年 11 月 1 日以来无法解释的代理密码重置、系统设置变更<br/><strong>说明</strong>：厂商把回溯起点设在公开前八周，防的是「公开前已被使用」；特别看附件/报告目录设置</td> </tr> <tr> <td><strong>文件</strong></td> <td><strong>具体迹象</strong>：<code class="language-plaintext highlighter-rouge">SentItems</code> 文件夹里出现 <code class="language-plaintext highlighter-rouge">web.config</code>、脚本或可执行文件<br/><strong>说明</strong>：普通附件类型（PDF、图片）正常；工具会清理，空结果不清除嫌疑</td> </tr> <tr> <td><strong>进程与网络</strong></td> <td><strong>具体迹象</strong>：<code class="language-plaintext highlighter-rouge">w3wp.exe</code> 或 <code class="language-plaintext highlighter-rouge">wkhtmltoimage.exe</code> 启动 <code class="language-plaintext highlighter-rouge">cmd.exe</code>/<code class="language-plaintext highlighter-rouge">powershell.exe</code>、向陌生地址出站（工具默认 TCP 4444）<br/><strong>说明</strong>：第一阶段不启动任何进程，终端遥测查不到不等于没发生，只能靠 IIS 日志与 API 应用清单</td> </tr> </tbody> </table> <p>若发现迹象，按已失陷处理：先隔离服务器（断内网与公网），保留日志、文件清单与查询结果再联系厂商支持；从干净机器轮换 HaloPSA 里存的全部密码、API 密钥与机密（含 Microsoft 365、RMM 等集成），并提醒客户对来自工单系统的异常邮件保持警惕。</p> <h2 id="6-补丁前后对比">6. 补丁前后对比</h2> <table> <thead> <tr> <th>项目</th> <th>补丁前（2.250.115 / 2.264.9 之前）</th> <th>补丁后（2.250.115 / 2.264.9）</th> </tr> </thead> <tbody> <tr> <td><strong>工单接口匿名信任</strong></td> <td>自称 Slack 导入即被当作可信导入</td> <td>该绕过被修复（厂商公告口径，未公开补丁代码）</td> </tr> <tr> <td><strong>知识库投票接口</strong></td> <td>负面反馈建工单时附加动作跳过权限检查（CVE-2026-160778）</td> <td>同批修复</td> </tr> <tr> <td><strong>匿名功能</strong></td> <td>门户、知识库、审批可匿名使用</td> <td>托管实例由厂商保持关闭；自托管按厂商建议要求登录</td> </tr> <tr> <td><strong>已签发的管理员密钥</strong></td> <td>可能已被攻击者创建</td> <td>补丁不撤销，必须人工逐条审查</td> </tr> <tr> <td><strong>被改的管理员密码</strong></td> <td>可能已被重置</td> <td>补丁不恢复，必须核对变更记录</td> </tr> <tr> <td><strong>暂存文件与账号</strong></td> <td>可能已落地并被工具清理</td> <td>补丁不清除，靠日志与自查清单判断</td> </tr> </tbody> </table> <p>注意最后三行：这是本案最容易误判的地方。升级只阻止新的利用，对已经发生的接管毫无作用；「已升级」和「未失陷」是两个独立结论，必须分别验证。</p> <h2 id="7-攻击链全景">7. 攻击链全景</h2> <p>整条链的形状如下：入口信任错误是总开关，后面每一环都是正常业务逻辑在错误前提下的运行。</p> <figure> <picture> <source class="responsive-img-srcset" srcset="/assets/img/cve-2026-160777-attack-chain.svg" sizes="95vw"/> <img src="/assets/img/cve-2026-160777-attack-chain.svg" class="img-fluid rounded z-depth-1" width="100%" height="auto" alt="CVE-2026-160777 HaloPSA 攻击链流程图" data-zoomable="" loading="eager" onerror="this.onerror=null; $('.responsive-img-srcset').remove();"/> </picture> <figcaption class="caption">图：CVE-2026-160777 攻击链与防御断点——匿名请求自称 Slack 导入绕过认证，嵌套动作的 sqllookup 以数据库账号执行 SQL，创建管理员 API 密钥，再经邮件存储写文件、模板预览渲染升到 SYSTEM；升级、关闭匿名功能、审查陌生 API 应用分别在入口、凭据、执行环节断链。</figcaption> </figure> <p>同批两条漏洞在链条中的分工：</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>CVE-2026-160777</strong></td> <td><strong>类型（CWE）</strong>：CWE-288 备用路径认证绕过，CVSS 3.1 9.8 / 4.0 9.3<br/><strong>在链条中的角色</strong>：主入口。匿名工单请求自称 Slack 导入，嵌套动作的 <code class="language-plaintext highlighter-rouge">sqllookup</code> 执行 SQL，创建管理员 API 应用、重置管理员密码、删除工单；已确认在野利用并列入 KEV</td> </tr> <tr> <td><strong>CVE-2026-160778</strong></td> <td><strong>类型（CWE）</strong>：CWE-862 缺失授权，CVSS 3.1 8.1 / 4.0 9.2<br/><strong>在链条中的角色</strong>：第二入口。匿名知识库投票接口在负面反馈建工单时，接受请求附带的附加动作并跳过权限检查；需要特定的反馈配置才成立，未列入 KEV，同一修复版关闭</td> </tr> </tbody> </table> <p>这也是为什么只修「上了新闻的那个接口」不够：两个匿名入口共享同一种错误——匿名请求携带的内部动作被无条件信任。厂商的 WAF 临时规则同时覆盖两个接口，修复版也同时关闭两者，处置时不要只盯工单接口。</p> <h2 id="8-防御与处置">8. 防御与处置</h2> <p>防御与链条一一对应：下线与 WAF 砍掉入口可达性，升级修复信任判定，关闭匿名功能缩小旁路面，数据库最小权限限制 SQL 能兑换的东西，升级后审查凭据清除已发生的接管。</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>1</strong></td> <td><strong>动作</strong>：未打补丁或曾暴露的自托管实例先下线（含测试/UAT、名字里没有 Halo 的实例）；升不了时上 WAF 规则拦截两类接口的危险 POST<br/><strong>断的是哪一环</strong>：入口可达性</td> </tr> <tr> <td><strong>2</strong></td> <td><strong>动作</strong>：升级前保全 IIS 日志、<code class="language-plaintext highlighter-rouge">SentItems</code> 文件夹与数据库备份；升稳定版 2.250.115 或测试版 2.264.9，在「? &gt; About」核版本<br/><strong>断的是哪一环</strong>：入口信任判定与证据保全</td> </tr> <tr> <td><strong>3</strong></td> <td><strong>动作</strong>：关闭匿名功能：门户、知识库、审批/报价都要求登录，直到厂商另行通知<br/><strong>断的是哪一环</strong>：旁路入口面</td> </tr> <tr> <td><strong>4</strong></td> <td><strong>动作</strong>：数据库账号去掉 <code class="language-plaintext highlighter-rouge">sysadmin</code>、关闭 <code class="language-plaintext highlighter-rouge">xp_cmdshell</code>；审查全部带 <code class="language-plaintext highlighter-rouge">sqllookup</code> 的自定义字段<br/><strong>断的是哪一环</strong>：数据环节的兑换上限</td> </tr> <tr> <td><strong>5</strong></td> <td><strong>动作</strong>：升级后跑厂商自查：API 应用、密码重置、配置变更、日志三连发、进程树；发现迹象先隔离、再轮换全部集成机密并通知客户<br/><strong>断的是哪一环</strong>：已发生的接管与横向扩散</td> </tr> <tr> <td><strong>6</strong></td> <td><strong>动作</strong>：自研代码通用规矩：旁路入口（导入/同步/回调/初始化）的信任必须来自签名、密钥或来源校验，绝不来自请求自报标志；匿名请求禁止携带嵌套动作与字段定义；渲染器与附件目录按不可信输入隔离<br/><strong>断的是哪一环</strong>：信任判定本身</td> </tr> </tbody> </table> <h2 id="9-总结">9. 总结</h2> <table> <thead> <tr> <th>项目</th> <th>一句话</th> </tr> </thead> <tbody> <tr> <td><strong>漏洞本质</strong></td> <td>不是某个校验写漏了，而是信任判定依据了请求自报的导入标志</td> </tr> <tr> <td><strong>放大方式</strong></td> <td>入口信任被嵌套动作、字段定义逐层继承，最终变成数据库命令</td> </tr> <tr> <td><strong>凭据即数据</strong></td> <td>管理员密钥存在数据库里，SQL 写权限可以直接签发管理员</td> </tr> <tr> <td><strong>补丁边界</strong></td> <td>升级只关门，不撤销已签发的密钥、不恢复被改的密码、不清除已落地的东西</td> </tr> <tr> <td><strong>处置顺序</strong></td> <td>先下线保全证据、再升级、后自查；发现迹象按已失陷轮换全部集成机密</td> </tr> <tr> <td><strong>长期规矩</strong></td> <td>旁路入口的信任必须可验证；匿名面越小，备用路径越少</td> </tr> </tbody> </table> <h2 id="10-同类漏洞原理相通可对照阅读">10. 同类漏洞（原理相通，可对照阅读）</h2> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong><a href="https://nvd.nist.gov/vuln/detail/cve-2026-160778">CVE-2026-160778：HaloPSA 知识库投票缺失授权</a></strong></td> <td><strong>入口形态</strong>：匿名投票反馈建工单时附加动作跳过权限检查<br/><strong>与本案的相通点</strong>：同一产品的第二扇匿名门，错误形状完全一致——匿名请求附带的内部动作被无条件信任；区别只在需要特定反馈配置，所以评分的攻击要求更高。修一个入口不修另一个，等于只补了上新闻的那扇门</td> </tr> <tr> <td><strong><a href="https://www.connectwise.com/company/trust/security-bulletins/connectwise-screenconnect-23.9.8">CVE-2024-1709：ConnectWise ScreenConnect 认证绕过</a></strong></td> <td><strong>入口形态</strong>：已完成初始化的实例仍可达安装向导路径，未认证创建管理员账号<br/><strong>与本案的相通点</strong>：同为 CWE-288 备用路径绕过、同为 MSP 核心平台、同为「云端厂商统一修复、自托管靠自己升级」；ScreenConnect 当年也被大规模利用并列入 KEV。旁路入口（向导/导入）在功能完成后不关闭、不验身份，是这类平台反复付的学费</td> </tr> <tr> <td><strong><a href="https://www.papercut.com/kb/Main/PO-1216-and-PO-1219/">CVE-2023-27350：PaperCut NG/MF 认证绕过 RCE</a></strong></td> <td><strong>入口形态</strong>：未认证绕过后直接以高权限执行代码<br/><strong>与本案的相通点</strong>：相通点不在漏洞类型，而在暴露面与处置误区：内网基础设施型应用一旦公网可达，任何一条未认证链都直接兑换成内网立足点；且两案都证明「打了补丁」不等于「没被打过」，升级后查失陷迹象是必选项而非可选项</td> </tr> </tbody> </table> <h2 id="11-参考">11. 参考</h2> <table> <thead> <tr> <th>项目</th> <th>用途</th> </tr> </thead> <tbody> <tr> <td><strong><a href="https://www.usehalo.com/checking-for-a-halo2shell-exploit">Halo：Checking for a Halo2Shell Exploit</a></strong></td> <td>厂商自查页：修复版本、两阶段说明、三连发日志信号、数据库与文件自查清单</td> </tr> <tr> <td><strong><a href="https://status.haloservicesolutions.com/pages/incident/63ef45da7ee94905308a1a4a/6b318584f2a4d403d2308306">Halo 状态页：工单接口零日事件</a></strong></td> <td>厂商事件时间线：下线、修复、确认利用与匿名功能关闭</td> </tr> <tr> <td><strong><a href="https://www.cisa.gov/news-events/alerts/2026/12/31/cisa-adds-one-known-exploited-vulnerability-catalog">CISA：2026 年 12 月 31 日新增一个已知被利用漏洞</a></strong></td> <td>KEV 列入确认：CVE-2026-160777，期限 2027 年 1 月 3 日</td> </tr> <tr> <td><strong><a href="https://www.huntress.com/blog/halo2shell-halopsa">Huntress：Halo2Shell 分析</a></strong></td> <td>发现者链路的静态分析、12 月 28 日真实利用观察与进程树</td> </tr> </tbody> </table> <h2 id="说明">说明</h2> <p>本系列跟踪新披露或新确认被利用的 CVE，讲清原理、影响面和防御，文末附同类漏洞链接。本文只做原理讲解与防御建议，不提供针对真实系统的攻击步骤，也不提供可直接复用的载荷；文中验证均为伪代码或配置示意。</p>]]></content><author><name></name></author><category term="security"/><category term="cve"/><category term="authentication-bypass"/><category term="rce"/><category term="halopsa"/><summary type="html"><![CDATA[HaloPSA 的 /api/Tickets 接口把带 Slack 导入标志的匿名请求当作可信导入，嵌套动作里的 sqllookup 随即以数据库账号执行调用方给的 SQL，可创建管理员 API 应用；公开利用链 Halo2Shell 已被确认在野利用，修复版为 2.250.115 与 2.264.9，CISA 已于 2026 年 12 月 31 日列入 KEV]]></summary></entry><entry><title type="html">CVE-2026-160619 原理：打印服务器把不可信文件反序列化成代码执行</title><link href="https://z3rofork.github.io/blog/2026/cve-2026-160619-papercut-deserialization/" rel="alternate" type="text/html" title="CVE-2026-160619 原理：打印服务器把不可信文件反序列化成代码执行"/><published>2026-12-31T02:52:00+00:00</published><updated>2026-12-31T02:52:00+00:00</updated><id>https://z3rofork.github.io/blog/2026/cve-2026-160619-papercut-deserialization</id><content type="html" xml:base="https://z3rofork.github.io/blog/2026/cve-2026-160619-papercut-deserialization/"><![CDATA[<h2 id="0-前言与影响版本">0. 前言与影响版本</h2> <p>CVE-2026-160619（厂商 CVSS 4.0 评分 9.2，CWE-502 不可信数据反序列化）是 PaperCut MF 设备集成里的一条 Java 反序列化代码执行路径：未认证攻击者只要有网络可达性、并能把构造文件写进某个敏感位置，集成组件在处理该文件时就会反序列化其中的对象图，借 classpath 里已有的类方法链（gadget chain）以 Application Server 的权限执行任意代码。PaperCut 在 2026 年 12 月 29 日的安全公告中确认，针对互联网可达服务器的定向攻击已经发生，攻击最多串联 4 个漏洞；CISA 于 12 月 30 日把这条及同批另外三条 PaperCut 漏洞列入已知被利用漏洞目录（KEV）。</p> <p>这不是「刚公开、还没人用」的洞，而是「先有定向攻击、厂商预告并紧急发版、随后被官方确认利用」的链条。已经在 12 月 10 日公告时升过级的部署也不安全：26.0.7 与 25.0.14 仍在受影响范围内，必须再升一次。</p> <table> <thead> <tr> <th>项目</th> <th>说明</th> </tr> </thead> <tbody> <tr> <td><strong>12 月 24 日</strong></td> <td><strong>事件</strong>：PaperCut 发布预告，称收到安全情报，复杂的、多步骤攻击正在被开发并用于针对互联网可达的 PaperCut NG/MF 服务器<br/><strong>说明</strong>：建议先撤下公网暴露、检查失陷迹象、预留升级窗口</td> </tr> <tr> <td><strong>12 月 28 日前后</strong></td> <td><strong>事件</strong>：修复版 26.0.8 与 25.0.15 发布（26.0.8 的发布记录标注 12 月 28 日）<br/><strong>说明</strong>：两个分支分别对应 26.x 与 25.x</td> </tr> <tr> <td><strong>12 月 29 日</strong></td> <td><strong>事件</strong>：正式安全公告公开 7 条漏洞，其中两条为 CVSS 4.0 9.2 的 Critical：本文的 CVE-2026-160619（反序列化 RCE），以及 CVE-2026-160620（Unicode 规范化不当导致的提权）<br/><strong>说明</strong>：厂商称问题来自对少量公网服务器攻击的分析，并有外部安全团队协助；攻击串联最多 4 个漏洞与多个步骤</td> </tr> <tr> <td><strong>12 月 30 日</strong></td> <td><strong>事件</strong>：CISA 将 CVE-2026-94182、CVE-2026-160616、CVE-2026-160618、CVE-2026-160619 四条 PaperCut 漏洞加入 KEV<br/><strong>说明</strong>：确认已有在野利用证据；厂商同日称发布前有少量针对公网服务器的攻击，尚未确认发布后的新一轮攻击，但不把这当作结束</td> </tr> </tbody> </table> <p>影响与修复版本如下，PaperCut Hive、Pocket、Mobility Print、Print Deploy 不受本批公告影响：</p> <table> <thead> <tr> <th>项目</th> <th>受影响范围</th> <th>修复动作</th> </tr> </thead> <tbody> <tr> <td><strong>PaperCut NG / MF 26.x</strong></td> <td>至 26.0.7（Windows、Linux、macOS）</td> <td>升 26.0.8</td> </tr> <tr> <td><strong>PaperCut NG / MF 25.x</strong></td> <td>至 25.0.14</td> <td>升 25.0.15，或直接升 26.0.8</td> </tr> <tr> <td><strong>PaperCut NG / MF 24.x 及更早</strong></td> <td>全部</td> <td>无分支修复，直接升 26.0.8</td> </tr> <tr> <td><strong>Hive / Pocket / Mobility Print / Print Deploy</strong></td> <td>不受本批公告影响</td> <td>无需因本批公告升级</td> </tr> </tbody> </table> <h2 id="1-环境与触发条件">1. 环境与触发条件</h2> <p>先把「环境」拆成组件看：这条链的危险点不在某个单独页面，而在几个组件的信任边界拼在一起时出现了缺口。Application Server 集中了用户目录、打印配额、扫描目的地与设备集成，通常以高权限服务账号运行；设备集成组件会读取文件并解析；扫描到文件夹等功能决定文件能落到哪里；外部 API 与 Release Station 等接口决定谁能改配置、谁能拿到身份。</p> <table> <thead> <tr> <th>项目</th> <th>在链条中的角色</th> <th>信任假设（被打破的那一条）</th> </tr> </thead> <tbody> <tr> <td><strong>Application Server</strong></td> <td>高权限服务，代码执行的落点</td> <td>公网可达时仍能守住认证与配置边界</td> </tr> <tr> <td><strong>设备集成组件</strong></td> <td>读取敏感位置的文件并反序列化</td> <td>被读到的文件内容是可信的</td> </tr> <tr> <td><strong>扫描目的地 / 文件写入路径</strong></td> <td>决定构造文件能否落入集成组件会读的位置</td> <td>目标目录校验足以挡住任意路径写入</td> </tr> <tr> <td><strong>外部 API / 集成设置</strong></td> <td>决定低权限用户能否改配置、移除安全控制</td> <td>权限检查粒度足以区分普通与受限配置</td> </tr> <tr> <td><strong>账号 / Release Station 令牌</strong></td> <td>决定攻击者以什么身份进入链条</td> <td>用户名规范化与令牌随机性足以防冒名与预测</td> </tr> </tbody> </table> <p>触发条件是一个「与」关系，缺一环链条就断；但同批漏洞恰好把每一环的前置条件互相供给，这正是它危险的地方：</p> <pre><code class="language-mermaid">flowchart LR
     A["网络可达"] --&gt; E["条件齐备"]
     B["低权限身份或令牌"] --&gt; E
     C["配置可被改动"] --&gt; E
@@ -209,16 +243,16 @@ Content 2
 <span class="cp">{%</span><span class="w"> </span><span class="nt">endtab</span><span class="w"> </span><span class="cp">%}</span>
 
 <span class="cp">{%</span><span class="w"> </span><span class="nt">endtabs</span><span class="w"> </span><span class="cp">%}</span>
-</code></pre></div></div> <p>With this you can generate visualizations like:</p> <ul id="log" class="tab" data-tab="211b35c6-0b6e-472f-8415-3bbd1d502430" data-name="log"> <li class="active" id="log-php"> <a href="#">php </a> </li> <li id="log-js"> <a href="#">js </a> </li> <li id="log-ruby"> <a href="#">ruby </a> </li> </ul> <ul class="tab-content" id="211b35c6-0b6e-472f-8415-3bbd1d502430" data-name="log"> <li class="active"> <div class="language-php highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">var_dump</span><span class="p">(</span><span class="s1">'hello'</span><span class="p">);</span>
+</code></pre></div></div> <p>With this you can generate visualizations like:</p> <ul id="log" class="tab" data-tab="22ea63cb-acc4-4393-886d-b109f2b446ba" data-name="log"> <li class="active" id="log-php"> <a href="#">php </a> </li> <li id="log-js"> <a href="#">js </a> </li> <li id="log-ruby"> <a href="#">ruby </a> </li> </ul> <ul class="tab-content" id="22ea63cb-acc4-4393-886d-b109f2b446ba" data-name="log"> <li class="active"> <div class="language-php highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">var_dump</span><span class="p">(</span><span class="s1">'hello'</span><span class="p">);</span>
 </code></pre></div></div> </li> <li> <div class="language-javascript highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nx">console</span><span class="p">.</span><span class="nf">log</span><span class="p">(</span><span class="dl">"</span><span class="s2">hello</span><span class="dl">"</span><span class="p">);</span>
 </code></pre></div></div> </li> <li> <div class="language-javascript highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nx">pputs</span> <span class="dl">'</span><span class="s1">hello</span><span class="dl">'</span>
-</code></pre></div></div> </li> </ul> <h2 id="another-example">Another example</h2> <ul id="data-struct" class="tab" data-tab="dbd7de2f-d892-472f-b515-cf56a60db54a" data-name="data-struct"> <li class="active" id="data-struct-yaml"> <a href="#">yaml </a> </li> <li id="data-struct-json"> <a href="#">json </a> </li> </ul> <ul class="tab-content" id="dbd7de2f-d892-472f-b515-cf56a60db54a" data-name="data-struct"> <li class="active"> <div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="na">hello</span><span class="pi">:</span>
+</code></pre></div></div> </li> </ul> <h2 id="another-example">Another example</h2> <ul id="data-struct" class="tab" data-tab="0205bd29-a323-4188-9ff7-0665ba9f80be" data-name="data-struct"> <li class="active" id="data-struct-yaml"> <a href="#">yaml </a> </li> <li id="data-struct-json"> <a href="#">json </a> </li> </ul> <ul class="tab-content" id="0205bd29-a323-4188-9ff7-0665ba9f80be" data-name="data-struct"> <li class="active"> <div class="language-yaml highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="na">hello</span><span class="pi">:</span>
   <span class="pi">-</span> <span class="s2">"</span><span class="s">whatsup"</span>
   <span class="pi">-</span> <span class="s2">"</span><span class="s">hi"</span>
 </code></pre></div></div> </li> <li> <div class="language-json highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="p">{</span><span class="w">
   </span><span class="nl">"hello"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"whatsup"</span><span class="p">,</span><span class="w"> </span><span class="s2">"hi"</span><span class="p">]</span><span class="w">
 </span><span class="p">}</span><span class="w">
-</span></code></pre></div></div> </li> </ul> <h2 id="tabs-for-something-else">Tabs for something else</h2> <ul id="something-else" class="tab" data-tab="d0f8a86d-45cf-4dbe-8627-e79e9e1d8548" data-name="something-else"> <li class="active" id="something-else-text"> <a href="#">text </a> </li> <li id="something-else-quote"> <a href="#">quote </a> </li> <li id="something-else-list"> <a href="#">list </a> </li> </ul> <ul class="tab-content" id="d0f8a86d-45cf-4dbe-8627-e79e9e1d8548" data-name="something-else"> <li class="active"> <p>Regular text</p> </li> <li> <blockquote> <p>A quote</p> </blockquote> </li> <li> <p>Hipster list</p> <ul> <li>brunch</li> <li>fixie</li> <li>raybans</li> <li>messenger bag</li> </ul> </li> </ul>]]></content><author><name></name></author><category term="sample-posts"/><category term="formatting"/><category term="code"/><summary type="html"><![CDATA[this is what included tabs in a post could look like]]></summary></entry><entry><title type="html">a post with typograms</title><link href="https://z3rofork.github.io/blog/2024/typograms/" rel="alternate" type="text/html" title="a post with typograms"/><published>2024-04-29T23:36:10+00:00</published><updated>2024-04-29T23:36:10+00:00</updated><id>https://z3rofork.github.io/blog/2024/typograms</id><content type="html" xml:base="https://z3rofork.github.io/blog/2024/typograms/"><![CDATA[<p>This is an example post with some <a href="https://github.com/google/typograms/">typograms</a> code.</p> <div class="language-markdown highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="p">```</span><span class="nl">typograms
+</span></code></pre></div></div> </li> </ul> <h2 id="tabs-for-something-else">Tabs for something else</h2> <ul id="something-else" class="tab" data-tab="2b71613b-e020-4e62-adf0-00e260d73a14" data-name="something-else"> <li class="active" id="something-else-text"> <a href="#">text </a> </li> <li id="something-else-quote"> <a href="#">quote </a> </li> <li id="something-else-list"> <a href="#">list </a> </li> </ul> <ul class="tab-content" id="2b71613b-e020-4e62-adf0-00e260d73a14" data-name="something-else"> <li class="active"> <p>Regular text</p> </li> <li> <blockquote> <p>A quote</p> </blockquote> </li> <li> <p>Hipster list</p> <ul> <li>brunch</li> <li>fixie</li> <li>raybans</li> <li>messenger bag</li> </ul> </li> </ul>]]></content><author><name></name></author><category term="sample-posts"/><category term="formatting"/><category term="code"/><summary type="html"><![CDATA[this is what included tabs in a post could look like]]></summary></entry><entry><title type="html">a post with typograms</title><link href="https://z3rofork.github.io/blog/2024/typograms/" rel="alternate" type="text/html" title="a post with typograms"/><published>2024-04-29T23:36:10+00:00</published><updated>2024-04-29T23:36:10+00:00</updated><id>https://z3rofork.github.io/blog/2024/typograms</id><content type="html" xml:base="https://z3rofork.github.io/blog/2024/typograms/"><![CDATA[<p>This is an example post with some <a href="https://github.com/google/typograms/">typograms</a> code.</p> <div class="language-markdown highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="p">```</span><span class="nl">typograms
 </span><span class="sb">+----+
 |    |---&gt; My first diagram!
 +----+</span>
@@ -324,448 +358,4 @@ Content 2
 \ENDPROCEDURE
 \end{algorithmic}
 \end{algorithm}
-</code></pre>]]></content><author><name></name></author><category term="sample-posts"/><category term="formatting"/><category term="code"/><summary type="html"><![CDATA[this is what included pseudo code could look like]]></summary></entry><entry><title type="html">a post with code diff</title><link href="https://z3rofork.github.io/blog/2024/code-diff/" rel="alternate" type="text/html" title="a post with code diff"/><published>2024-01-27T19:22:00+00:00</published><updated>2024-01-27T19:22:00+00:00</updated><id>https://z3rofork.github.io/blog/2024/code-diff</id><content type="html" xml:base="https://z3rofork.github.io/blog/2024/code-diff/"><![CDATA[<p>You can display diff code by using the regular markdown syntax:</p> <div class="language-markdown highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="p">```</span><span class="nl">diff
-</span><span class="gh">diff --git a/sample.js b/sample.js
-index 0000001..0ddf2ba
-</span><span class="gd">--- a/sample.js
-</span><span class="gi">+++ b/sample.js
-</span><span class="p">@@ -1 +1 @@</span>
-<span class="gd">-console.log("Hello World!")
-</span><span class="gi">+console.log("Hello from Diff2Html!")</span>
-<span class="p">```</span>
-</code></pre></div></div> <p>Which generates:</p> <div class="language-diff highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="gh">diff --git a/sample.js b/sample.js
-index 0000001..0ddf2ba
-</span><span class="gd">--- a/sample.js
-</span><span class="gi">+++ b/sample.js
-</span><span class="p">@@ -1 +1 @@</span>
-<span class="gd">-console.log("Hello World!")
-</span><span class="gi">+console.log("Hello from Diff2Html!")
-</span></code></pre></div></div> <p>But this is difficult to read, specially if you have a large diff. You can use <a href="https://diff2html.xyz/">diff2html</a> to display a more readable version of the diff. For this, just use <code class="language-plaintext highlighter-rouge">diff2html</code> instead of <code class="language-plaintext highlighter-rouge">diff</code> for the code block language:</p> <div class="language-markdown highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="p">```</span><span class="nl">diff2html
-</span><span class="sb">diff --git a/sample.js b/sample.js
-index 0000001..0ddf2ba
---- a/sample.js
-+++ b/sample.js
-@@ -1 +1 @@
--console.log("Hello World!")
-+console.log("Hello from Diff2Html!")</span>
-<span class="p">```</span>
-</code></pre></div></div> <p>If we use a longer example, for example <a href="https://github.com/rtfpessoa/diff2html/commit/c2c253d3e3f8b8b267f551e659f72b44ca2ac927">this commit from diff2html</a>, it will generate the following output:</p> <pre><code class="language-diff2html">From 2aaae31cc2a37bfff83430c2c914b140bee59b6a Mon Sep 17 00:00:00 2001
-From: Rodrigo Fernandes &lt;rtfrodrigo@gmail.com&gt;
-Date: Sun, 9 Oct 2016 16:41:54 +0100
-Subject: [PATCH 1/2] Initial template override support
-
----
- scripts/hulk.js                    |  4 ++--
- src/diff2html.js                   |  3 +--
- src/file-list-printer.js           | 11 ++++++++---
- src/hoganjs-utils.js               | 29 +++++++++++++++++------------
- src/html-printer.js                |  6 ++++++
- src/line-by-line-printer.js        |  6 +++++-
- src/side-by-side-printer.js        |  6 +++++-
- test/file-list-printer-tests.js    |  2 +-
- test/hogan-cache-tests.js          | 18 +++++++++++++++---
- test/line-by-line-tests.js         |  3 +--
- test/side-by-side-printer-tests.js |  3 +--
- 11 files changed, 62 insertions(+), 29 deletions(-)
-
-diff --git a/scripts/hulk.js b/scripts/hulk.js
-index 5a793c18..a4b1a4d5 100755
---- a/scripts/hulk.js
-+++ b/scripts/hulk.js
-@@ -173,11 +173,11 @@ function namespace(name) {
- // write a template foreach file that matches template extension
- templates = extractFiles(options.argv.remain)
-   .map(function(file) {
--    var openedFile = fs.readFileSync(file, 'utf-8');
-+    var openedFile = fs.readFileSync(file, 'utf-8').trim();
-     var name;
-     if (!openedFile) return;
-     name = namespace(path.basename(file).replace(/\..*$/, ''));
--    openedFile = removeByteOrderMark(openedFile.trim());
-+    openedFile = removeByteOrderMark(openedFile);
-     openedFile = wrap(file, name, openedFile);
-     if (!options.outputdir) return openedFile;
-     fs.writeFileSync(path.join(options.outputdir, name + '.js')
-diff --git a/src/diff2html.js b/src/diff2html.js
-index 21b0119e..64e138f5 100644
---- a/src/diff2html.js
-+++ b/src/diff2html.js
-@@ -7,7 +7,6 @@
-
- (function() {
-   var diffParser = require('./diff-parser.js').DiffParser;
--  var fileLister = require('./file-list-printer.js').FileListPrinter;
-   var htmlPrinter = require('./html-printer.js').HtmlPrinter;
-
-   function Diff2Html() {
-@@ -43,7 +42,7 @@
-
-     var fileList = '';
-     if (configOrEmpty.showFiles === true) {
--      fileList = fileLister.generateFileList(diffJson, configOrEmpty);
-+      fileList = htmlPrinter.generateFileListSummary(diffJson, configOrEmpty);
-     }
-
-     var diffOutput = '';
-diff --git a/src/file-list-printer.js b/src/file-list-printer.js
-index e408d9b2..1e0a2c61 100644
---- a/src/file-list-printer.js
-+++ b/src/file-list-printer.js
-@@ -8,11 +8,16 @@
- (function() {
-   var printerUtils = require('./printer-utils.js').PrinterUtils;
-
--  var hoganUtils = require('./hoganjs-utils.js').HoganJsUtils;
-+  var hoganUtils;
-+
-   var baseTemplatesPath = 'file-summary';
-   var iconsBaseTemplatesPath = 'icon';
-
--  function FileListPrinter() {
-+  function FileListPrinter(config) {
-+    this.config = config;
-+
-+    var HoganJsUtils = require('./hoganjs-utils.js').HoganJsUtils;
-+    hoganUtils = new HoganJsUtils(config);
-   }
-
-   FileListPrinter.prototype.generateFileList = function(diffFiles) {
-@@ -38,5 +43,5 @@
-     });
-   };
-
--  module.exports.FileListPrinter = new FileListPrinter();
-+  module.exports.FileListPrinter = FileListPrinter;
- })();
-diff --git a/src/hoganjs-utils.js b/src/hoganjs-utils.js
-index 9949e5fa..0dda08d7 100644
---- a/src/hoganjs-utils.js
-+++ b/src/hoganjs-utils.js
-@@ -8,18 +8,19 @@
- (function() {
-   var fs = require('fs');
-   var path = require('path');
--
-   var hogan = require('hogan.js');
-
-   var hoganTemplates = require('./templates/diff2html-templates.js');
-
--  var templatesPath = path.resolve(__dirname, 'templates');
-+  var extraTemplates;
-
--  function HoganJsUtils() {
-+  function HoganJsUtils(configuration) {
-+    this.config = configuration || {};
-+    extraTemplates = this.config.templates || {};
-   }
-
--  HoganJsUtils.prototype.render = function(namespace, view, params, configuration) {
--    var template = this.template(namespace, view, configuration);
-+  HoganJsUtils.prototype.render = function(namespace, view, params) {
-+    var template = this.template(namespace, view);
-     if (template) {
-       return template.render(params);
-     }
-@@ -27,17 +28,16 @@
-     return null;
-   };
-
--  HoganJsUtils.prototype.template = function(namespace, view, configuration) {
--    var config = configuration || {};
-+  HoganJsUtils.prototype.template = function(namespace, view) {
-     var templateKey = this._templateKey(namespace, view);
-
--    return this._getTemplate(templateKey, config);
-+    return this._getTemplate(templateKey);
-   };
-
--  HoganJsUtils.prototype._getTemplate = function(templateKey, config) {
-+  HoganJsUtils.prototype._getTemplate = function(templateKey) {
-     var template;
-
--    if (!config.noCache) {
-+    if (!this.config.noCache) {
-       template = this._readFromCache(templateKey);
-     }
-
-@@ -53,6 +53,7 @@
-
-     try {
-       if (fs.readFileSync) {
-+        var templatesPath = path.resolve(__dirname, 'templates');
-         var templatePath = path.join(templatesPath, templateKey);
-         var templateContent = fs.readFileSync(templatePath + '.mustache', 'utf8');
-         template = hogan.compile(templateContent);
-@@ -66,12 +67,16 @@
-   };
-
-   HoganJsUtils.prototype._readFromCache = function(templateKey) {
--    return hoganTemplates[templateKey];
-+    return extraTemplates[templateKey] || hoganTemplates[templateKey];
-   };
-
-   HoganJsUtils.prototype._templateKey = function(namespace, view) {
-     return namespace + '-' + view;
-   };
-
--  module.exports.HoganJsUtils = new HoganJsUtils();
-+  HoganJsUtils.prototype.compile = function(templateStr) {
-+    return hogan.compile(templateStr);
-+  };
-+
-+  module.exports.HoganJsUtils = HoganJsUtils;
- })();
-diff --git a/src/html-printer.js b/src/html-printer.js
-index 585d5b66..13f83047 100644
---- a/src/html-printer.js
-+++ b/src/html-printer.js
-@@ -8,6 +8,7 @@
- (function() {
-   var LineByLinePrinter = require('./line-by-line-printer.js').LineByLinePrinter;
-   var SideBySidePrinter = require('./side-by-side-printer.js').SideBySidePrinter;
-+  var FileListPrinter = require('./file-list-printer.js').FileListPrinter;
-
-   function HtmlPrinter() {
-   }
-@@ -22,5 +23,10 @@
-     return sideBySidePrinter.generateSideBySideJsonHtml(diffFiles);
-   };
-
-+  HtmlPrinter.prototype.generateFileListSummary = function(diffJson, config) {
-+    var fileListPrinter = new FileListPrinter(config);
-+    return fileListPrinter.generateFileList(diffJson);
-+  };
-+
-   module.exports.HtmlPrinter = new HtmlPrinter();
- })();
-diff --git a/src/line-by-line-printer.js b/src/line-by-line-printer.js
-index b07eb53c..d230bedd 100644
---- a/src/line-by-line-printer.js
-+++ b/src/line-by-line-printer.js
-@@ -11,7 +11,8 @@
-   var utils = require('./utils.js').Utils;
-   var Rematch = require('./rematch.js').Rematch;
-
--  var hoganUtils = require('./hoganjs-utils.js').HoganJsUtils;
-+  var hoganUtils;
-+
-   var genericTemplatesPath = 'generic';
-   var baseTemplatesPath = 'line-by-line';
-   var iconsBaseTemplatesPath = 'icon';
-@@ -19,6 +20,9 @@
-
-   function LineByLinePrinter(config) {
-     this.config = config;
-+
-+    var HoganJsUtils = require('./hoganjs-utils.js').HoganJsUtils;
-+    hoganUtils = new HoganJsUtils(config);
-   }
-
-   LineByLinePrinter.prototype.makeFileDiffHtml = function(file, diffs) {
-diff --git a/src/side-by-side-printer.js b/src/side-by-side-printer.js
-index bbf1dc8d..5e3033b3 100644
---- a/src/side-by-side-printer.js
-+++ b/src/side-by-side-printer.js
-@@ -11,7 +11,8 @@
-   var utils = require('./utils.js').Utils;
-   var Rematch = require('./rematch.js').Rematch;
-
--  var hoganUtils = require('./hoganjs-utils.js').HoganJsUtils;
-+  var hoganUtils;
-+
-   var genericTemplatesPath = 'generic';
-   var baseTemplatesPath = 'side-by-side';
-   var iconsBaseTemplatesPath = 'icon';
-@@ -26,6 +27,9 @@
-
-   function SideBySidePrinter(config) {
-     this.config = config;
-+
-+    var HoganJsUtils = require('./hoganjs-utils.js').HoganJsUtils;
-+    hoganUtils = new HoganJsUtils(config);
-   }
-
-   SideBySidePrinter.prototype.makeDiffHtml = function(file, diffs) {
-diff --git a/test/file-list-printer-tests.js b/test/file-list-printer-tests.js
-index a502a46f..60ea3208 100644
---- a/test/file-list-printer-tests.js
-+++ b/test/file-list-printer-tests.js
-@@ -1,6 +1,6 @@
- var assert = require('assert');
-
--var fileListPrinter = require('../src/file-list-printer.js').FileListPrinter;
-+var fileListPrinter = new (require('../src/file-list-printer.js').FileListPrinter)();
-
- describe('FileListPrinter', function() {
-   describe('generateFileList', function() {
-diff --git a/test/hogan-cache-tests.js b/test/hogan-cache-tests.js
-index 190bf6f8..3bb754ac 100644
---- a/test/hogan-cache-tests.js
-+++ b/test/hogan-cache-tests.js
-@@ -1,6 +1,6 @@
- var assert = require('assert');
-
--var HoganJsUtils = require('../src/hoganjs-utils.js').HoganJsUtils;
-+var HoganJsUtils = new (require('../src/hoganjs-utils.js').HoganJsUtils)();
- var diffParser = require('../src/diff-parser.js').DiffParser;
-
- describe('HoganJsUtils', function() {
-@@ -21,16 +21,28 @@ describe('HoganJsUtils', function() {
-       });
-       assert.equal(emptyDiffHtml, result);
-     });
-+
-     it('should render view without cache', function() {
-       var result = HoganJsUtils.render('generic', 'empty-diff', {
-         contentClass: 'd2h-code-line',
-         diffParser: diffParser
-       }, {noCache: true});
--      assert.equal(emptyDiffHtml + '\n', result);
-+      assert.equal(emptyDiffHtml, result);
-     });
-+
-     it('should return null if template is missing', function() {
--      var result = HoganJsUtils.render('generic', 'missing-template', {}, {noCache: true});
-+      var hoganUtils = new (require('../src/hoganjs-utils.js').HoganJsUtils)({noCache: true});
-+      var result = hoganUtils.render('generic', 'missing-template', {});
-       assert.equal(null, result);
-     });
-+
-+    it('should allow templates to be overridden', function() {
-+      var emptyDiffTemplate = HoganJsUtils.compile('&lt;p&gt;&lt;/p&gt;');
-+
-+      var config = {templates: {'generic-empty-diff': emptyDiffTemplate}};
-+      var hoganUtils = new (require('../src/hoganjs-utils.js').HoganJsUtils)(config);
-+      var result = hoganUtils.render('generic', 'empty-diff', {myName: 'Rodrigo Fernandes'});
-+      assert.equal('&lt;p&gt;Rodrigo Fernandes&lt;/p&gt;', result);
-+    });
-   });
- });
-diff --git a/test/line-by-line-tests.js b/test/line-by-line-tests.js
-index 1cd92073..8869b3df 100644
---- a/test/line-by-line-tests.js
-+++ b/test/line-by-line-tests.js
-@@ -14,7 +14,7 @@ describe('LineByLinePrinter', function() {
-         '            File without changes\n' +
-         '        &lt;/div&gt;\n' +
-         '    &lt;/td&gt;\n' +
--        '&lt;/tr&gt;\n';
-+        '&lt;/tr&gt;';
-
-       assert.equal(expected, fileHtml);
-     });
-@@ -422,7 +422,6 @@ describe('LineByLinePrinter', function() {
-         '        &lt;/div&gt;\n' +
-         '    &lt;/td&gt;\n' +
-         '&lt;/tr&gt;\n' +
--        '\n' +
-         '                &lt;/tbody&gt;\n' +
-         '            &lt;/table&gt;\n' +
-         '        &lt;/div&gt;\n' +
-diff --git a/test/side-by-side-printer-tests.js b/test/side-by-side-printer-tests.js
-index 76625f8e..771daaa5 100644
---- a/test/side-by-side-printer-tests.js
-+++ b/test/side-by-side-printer-tests.js
-@@ -14,7 +14,7 @@ describe('SideBySidePrinter', function() {
-         '            File without changes\n' +
-         '        &lt;/div&gt;\n' +
-         '    &lt;/td&gt;\n' +
--        '&lt;/tr&gt;\n';
-+        '&lt;/tr&gt;';
-
-       assert.equal(expectedRight, fileHtml.right);
-       assert.equal(expectedLeft, fileHtml.left);
-@@ -324,7 +324,6 @@ describe('SideBySidePrinter', function() {
-         '        &lt;/div&gt;\n' +
-         '    &lt;/td&gt;\n' +
-         '&lt;/tr&gt;\n' +
--        '\n' +
-         '                    &lt;/tbody&gt;\n' +
-         '                &lt;/table&gt;\n' +
-         '            &lt;/div&gt;\n' +
-
-From f3cadb96677d0eb82fc2752dc3ffbf35ca9b5bdb Mon Sep 17 00:00:00 2001
-From: Rodrigo Fernandes &lt;rtfrodrigo@gmail.com&gt;
-Date: Sat, 15 Oct 2016 13:21:22 +0100
-Subject: [PATCH 2/2] Allow uncompiled templates
-
----
- README.md                 |  3 +++
- src/hoganjs-utils.js      |  7 +++++++
- test/hogan-cache-tests.js | 24 +++++++++++++++++++++++-
- 3 files changed, 33 insertions(+), 1 deletion(-)
-
-diff --git a/README.md b/README.md
-index 132c8a28..46909f25 100644
---- a/README.md
-+++ b/README.md
-@@ -98,6 +98,9 @@ The HTML output accepts a Javascript object with configuration. Possible options
-   - `synchronisedScroll`: scroll both panes in side-by-side mode: `true` or `false`, default is `false`
-   - `matchWordsThreshold`: similarity threshold for word matching, default is 0.25
-   - `matchingMaxComparisons`: perform at most this much comparisons for line matching a block of changes, default is `2500`
-+  - `templates`: object with previously compiled templates to replace parts of the html
-+  - `rawTemplates`: object with raw not compiled templates to replace parts of the html
-+  &gt; For more information regarding the possible templates look into [src/templates](https://github.com/rtfpessoa/diff2html/tree/master/src/templates)
-
- ## Diff2HtmlUI Helper
-
-diff --git a/src/hoganjs-utils.js b/src/hoganjs-utils.js
-index 0dda08d7..b2e9c275 100644
---- a/src/hoganjs-utils.js
-+++ b/src/hoganjs-utils.js
-@@ -17,6 +17,13 @@
-   function HoganJsUtils(configuration) {
-     this.config = configuration || {};
-     extraTemplates = this.config.templates || {};
-+
-+    var rawTemplates = this.config.rawTemplates || {};
-+    for (var templateName in rawTemplates) {
-+      if (rawTemplates.hasOwnProperty(templateName)) {
-+        if (!extraTemplates[templateName]) extraTemplates[templateName] = this.compile(rawTemplates[templateName]);
-+      }
-+    }
-   }
-
-   HoganJsUtils.prototype.render = function(namespace, view, params) {
-diff --git a/test/hogan-cache-tests.js b/test/hogan-cache-tests.js
-index 3bb754ac..a34839c0 100644
---- a/test/hogan-cache-tests.js
-+++ b/test/hogan-cache-tests.js
-@@ -36,7 +36,7 @@ describe('HoganJsUtils', function() {
-       assert.equal(null, result);
-     });
-
--    it('should allow templates to be overridden', function() {
-+    it('should allow templates to be overridden with compiled templates', function() {
-       var emptyDiffTemplate = HoganJsUtils.compile('&lt;p&gt;&lt;/p&gt;');
-
-       var config = {templates: {'generic-empty-diff': emptyDiffTemplate}};
-@@ -44,5 +44,27 @@ describe('HoganJsUtils', function() {
-       var result = hoganUtils.render('generic', 'empty-diff', {myName: 'Rodrigo Fernandes'});
-       assert.equal('&lt;p&gt;Rodrigo Fernandes&lt;/p&gt;', result);
-     });
-+
-+    it('should allow templates to be overridden with uncompiled templates', function() {
-+      var emptyDiffTemplate = '&lt;p&gt;&lt;/p&gt;';
-+
-+      var config = {rawTemplates: {'generic-empty-diff': emptyDiffTemplate}};
-+      var hoganUtils = new (require('../src/hoganjs-utils.js').HoganJsUtils)(config);
-+      var result = hoganUtils.render('generic', 'empty-diff', {myName: 'Rodrigo Fernandes'});
-+      assert.equal('&lt;p&gt;Rodrigo Fernandes&lt;/p&gt;', result);
-+    });
-+
-+    it('should allow templates to be overridden giving priority to compiled templates', function() {
-+      var emptyDiffTemplate = HoganJsUtils.compile('&lt;p&gt;&lt;/p&gt;');
-+      var emptyDiffTemplateUncompiled = '&lt;p&gt;Not used!&lt;/p&gt;';
-+
-+      var config = {
-+        templates: {'generic-empty-diff': emptyDiffTemplate},
-+        rawTemplates: {'generic-empty-diff': emptyDiffTemplateUncompiled}
-+      };
-+      var hoganUtils = new (require('../src/hoganjs-utils.js').HoganJsUtils)(config);
-+      var result = hoganUtils.render('generic', 'empty-diff', {myName: 'Rodrigo Fernandes'});
-+      assert.equal('&lt;p&gt;Rodrigo Fernandes&lt;/p&gt;', result);
-+    });
-   });
- });
-</code></pre>]]></content><author><name></name></author><category term="sample-posts"/><category term="formatting"/><category term="code"/><summary type="html"><![CDATA[this is how you can display code diffs]]></summary></entry></feed>
+</code></pre>]]></content><author><name></name></author><category term="sample-posts"/><category term="formatting"/><category term="code"/><summary type="html"><![CDATA[this is what included pseudo code could look like]]></summary></entry></feed>
